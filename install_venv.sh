@@ -84,11 +84,11 @@ function pip3_proxy(){
 
 function pip3_proxy_not_rust(){
   if [[ "$answer_proxy" == "n" ]]; then
-    CRYPTOGRAPHY_DONT_BUILD_RUST=1 pip3 install cryptography==3.4.6 --no-cache-dir
+    CRYPTOGRAPHY_DONT_BUILD_RUST=1 pip3 install cryptography --no-cache-dir
     pip3 $*
   else
     echo "pip3 using" $answer_proxy "for" $* > /dev/tty
-    CRYPTOGRAPHY_DONT_BUILD_RUST=1 pip3 --proxy=$answer_proxy install cryptography==3.4.6 --no-cache-dir
+    CRYPTOGRAPHY_DONT_BUILD_RUST=1 pip3 --proxy=$answer_proxy install cryptography --no-cache-dir
     pip3 --proxy=$answer_proxy $*
   fi
 }
@@ -276,8 +276,7 @@ function web_setup(){
   debug "web_setup"
 
   (
-    cd $SERVER_ROOT
-  sudo -u pyscada -E env PATH=${PATH} python3 manage.py shell << EOF
+  sudo -u pyscada $pyscada_venv/bin/python3 $SERVER_ROOT/manage.py shell << EOF
 try:
   from django.contrib.auth import get_user_model
   from django.db.utils import IntegrityError
@@ -322,7 +321,7 @@ function install_channel_redis(){
     echo "Don't install Rust for RPI3"
     pip3_proxy_not_rust install --upgrade channels channels-redis asgiref
   else
-    pip3_proxy install --upgrade cryptography==3.4.6 channels channels-redis asgiref
+    pip3_proxy install --upgrade cryptography channels channels-redis asgiref
   fi
 
   debug "install_channel_redis end"
@@ -333,17 +332,16 @@ function pyscada_init(){
   debug "pyscada_init"
 
   (
-      cd $SERVER_ROOT
       # Migration and static files
-      sudo -u pyscada -E env PATH=${PATH} python3 manage.py migrate
-      sudo -u pyscada -E env PATH=${PATH} python3 manage.py collectstatic --noinput
+      sudo -u pyscada $pyscada_venv/bin/python3 $SERVER_ROOT/manage.py migrate
+      sudo -u pyscada $pyscada_venv/bin/python3 $SERVER_ROOT/manage.py collectstatic --noinput
 
       # Load fixtures with default configuration for chart lin colors and units
-      sudo -u pyscada -E env PATH=${PATH} python3 manage.py loaddata color
-      sudo -u pyscada -E env PATH=${PATH} python3 manage.py loaddata units
+      sudo -u pyscada $pyscada_venv/bin/python3 $SERVER_ROOT/manage.py loaddata color
+      sudo -u pyscada $pyscada_venv/bin/python3 $SERVER_ROOT/manage.py loaddata units
 
       # Initialize the background service system of pyscada
-      sudo -u pyscada -E env PATH=${PATH} python3 manage.py pyscada_daemon init
+      sudo -u pyscada $pyscada_venv/bin/python3 $SERVER_ROOT/manage.py pyscada_daemon init
   )
 
   if [[ "$answer_update" == "n" ]]; then
@@ -395,10 +393,11 @@ function template_setup(){
   debug "template_setup"
 
   # add db informations to django template
-  rm -r ./tests/project_template_tmp/
-  cp -r ./tests/project_template ./tests/project_template_tmp/
-  chmod a+w ./tests/project_template_tmp/project_name/settings.py-tpl
-  sudo -u pyscada -E env PATH=${PATH} python3 << EOF
+  rm -rf $pyscada_home/project_template_tmp/
+  cp -r ./tests/project_template $pyscada_home/project_template_tmp/
+  chown -R pyscada:pyscada $pyscada_home/project_template_tmp
+  chmod a+w $pyscada_home/project_template_tmp/project_name/settings.py-tpl
+  sudo -u pyscada $pyscada_venv/bin/python3 << EOF
 import django
 from django.conf import settings
 from django.template.loader import render_to_string
@@ -413,7 +412,7 @@ settings.configure(
 
 django.setup()
 from django.template import Template, Context
-with open("./tests/project_template_tmp/project_name/settings.py-tpl", "r+") as f:
+with open("$pyscada_home/project_template_tmp/project_name/settings.py-tpl", "r+") as f:
   template = Template(f.read())
   context = Context({
                 "db_name": "${answer_db_name}",
@@ -433,8 +432,34 @@ with open("./tests/project_template_tmp/project_name/settings.py-tpl", "r+") as 
 EOF
 
   sudo -u pyscada mkdir -p $SERVER_ROOT
-  sudo -u pyscada -E env PATH=${PATH} django-admin startproject PyScadaServer $SERVER_ROOT --template ./tests/project_template_tmp
-  rm -rf ./tests/project_template_tmp
+
+
+  project_creation="N"
+  while true; do
+    if [ -d "$SERVER_ROOT/PyScadaServer" ] || [ -f "$SERVER_ROOT/manage.py" ]; then
+      read -p "$SERVER_ROOT/PyScadaServer folder or $SERVER_ROOT/manage.py file exists. Do you want to skip the pyscada django project creation ? [yes/no] : " project_creation
+    fi
+    if [[ "$project_creation" == "yes" ]]; then
+      echo ""
+      break;
+    elif [[ "$project_creation" == "no" ]]; then
+      echo "project_creation : $project_creation"
+      while [ -d "$SERVER_ROOT/PyScadaServer" ] && [[ "$project_creation" != "y" ]];
+      do
+        printf '%s' "$SERVER_ROOT/PyScadaServer folder exist. Please remove or rename it and press enter..."; IFS= read -r <"/dev/tty"
+      done
+      while [ -f "$SERVER_ROOT/manage.py" ] && [[ "$project_creation" != "y" ]];
+      do
+        printf '%s' "$SERVER_ROOT/manage.py file exist. Please remove or rename it and press enter..."; IFS= read -r <"/dev/tty"
+      done
+      sudo -u pyscada $pyscada_venv/bin/django-admin startproject PyScadaServer $SERVER_ROOT --template $pyscada_home/project_template_tmp
+      break;
+    else
+      echo "Please answer yes or no."
+    fi
+  done
+
+  rm -rf $pyscada_home/project_template_tmp
 
   debug "template_setup end"
 }
